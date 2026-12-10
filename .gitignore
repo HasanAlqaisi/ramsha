@@ -1,0 +1,20 @@
+.build/
+.swiftpm/
+frames/
+frames-alpha/
+.DS_Store
+*.xcuserstate
+xcuserdata/
+# release outputs
+dist/
+*.dmg
+
+# website build checks (screenshots, Chrome profile, gate state)
+docs/shots/
+docs/.taste-skill/
+
+# private working files (design process, launch drafts, editor config)
+design-brief/
+.impeccable/
+.vscode/
+docs/launch-posts.md
