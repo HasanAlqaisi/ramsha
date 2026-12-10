@@ -357,6 +357,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
         sender.start(files: files)
     }
 
+    private func makeWindow<Content: View>(title: String, content: Content, size: NSSize? = nil) -> NSWindow {
+        let window = NSWindow(contentViewController: NSHostingController(rootView: content))
+        window.styleMask = [.titled, .closable, .fullSizeContentView]
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.title = title
+        window.isMovableByWindowBackground = true
+        window.isReleasedWhenClosed = false
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        if let size { window.setContentSize(size) }
+        window.delegate = self
+        window.center()
+        return window
+    }
+
     func showMainWindow(resetState: Bool = true) {
         if resetState {
             switch store.transferState {
@@ -365,19 +381,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
             }
         }
         if mainWindow == nil {
-            let host = NSHostingController(rootView: PickerView(store: store, discovery: store.discovery))
-            let window = NSWindow(contentViewController: host)
-            window.styleMask = [.titled, .closable, .fullSizeContentView]
-            window.titlebarAppearsTransparent = true
-            window.titleVisibility = .hidden
-            window.title = "Ramsha"
-            window.isMovableByWindowBackground = true
-            window.isReleasedWhenClosed = false
-            window.isOpaque = false
-            window.backgroundColor = .clear
-            window.delegate = self
-            window.center()
-            mainWindow = window
+            mainWindow = makeWindow(title: "Ramsha", content: PickerView(store: store, discovery: store.discovery))
         }
         showInDock()
         NSApp.activate(ignoringOtherApps: true)
@@ -387,18 +391,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
     func showSettings() {
         if settingsWindow == nil {
             let view = SettingsView(app: self, store: store, discovery: store.discovery, receiver: receiver, updates: updates)
-            let window = NSWindow(contentViewController: NSHostingController(rootView: view))
-            window.styleMask = [.titled, .closable, .fullSizeContentView]
-            window.titlebarAppearsTransparent = true
-            window.titleVisibility = .hidden
-            window.title = "Ramsha Settings"
-            window.isMovableByWindowBackground = true
-            window.isReleasedWhenClosed = false
-            window.isOpaque = false
-            window.backgroundColor = .clear
-            window.delegate = self
-            window.center()
-            settingsWindow = window
+            settingsWindow = makeWindow(title: "Ramsha Settings", content: view)
         }
         store.discovery.refresh()
         showInDock()
@@ -416,18 +409,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
             return
         }
         let view = WelcomeTour { [weak self] in self?.tourWindow?.close() }
-        let window = NSWindow(contentViewController: NSHostingController(rootView: view))
-        window.styleMask = [.titled, .closable, .fullSizeContentView]
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
-        window.title = "Ramsha Feature Tour"
-        window.isMovableByWindowBackground = true
-        window.isReleasedWhenClosed = false
-        window.isOpaque = false
-        window.backgroundColor = .clear
-        window.setContentSize(WelcomeTour.size)
-        window.delegate = self
-        window.center()
+        let window = makeWindow(title: "Ramsha Feature Tour", content: view, size: WelcomeTour.size)
         tourWindow = window
         showInDock()
         NSApp.activate(ignoringOtherApps: true)
@@ -471,18 +453,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
             waitingSends: queue.items.count,
             receiving: receiver.isEnabled)
         let view = ReportProblemView(summary: Diagnostics.summary(context)) { [weak self] in self?.reportWindow?.close() }
-        let window = NSWindow(contentViewController: NSHostingController(rootView: view))
-        window.styleMask = [.titled, .closable, .fullSizeContentView]
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
-        window.title = "Report a Problem"
-        window.isMovableByWindowBackground = true
-        window.isReleasedWhenClosed = false
-        window.isOpaque = false
-        window.backgroundColor = .clear
-        window.setContentSize(ReportProblemView.size)
-        window.delegate = self
-        window.center()
+        let window = makeWindow(title: "Report a Problem", content: view, size: ReportProblemView.size)
         reportWindow = window
         showInDock()
         NSApp.activate(ignoringOtherApps: true)

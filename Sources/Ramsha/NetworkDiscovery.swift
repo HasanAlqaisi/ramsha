@@ -185,28 +185,7 @@ private final class MulticastTransport: @unchecked Sendable {
     }
 
     private func activeIPv4Interfaces() -> [in_addr] {
-        var result: [in_addr] = []
-        var ifaddrPtr: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&ifaddrPtr) == 0, let first = ifaddrPtr else { return result }
-        defer { freeifaddrs(ifaddrPtr) }
-
-        var ptr: UnsafeMutablePointer<ifaddrs>? = first
-        while let current = ptr {
-            let flags = Int32(current.pointee.ifa_flags)
-            let isUp = (flags & IFF_UP) != 0
-            let isRunning = (flags & IFF_RUNNING) != 0
-            let isLoopback = (flags & IFF_LOOPBACK) != 0
-            let supportsMulticast = (flags & IFF_MULTICAST) != 0
-
-            if isUp && isRunning && !isLoopback && supportsMulticast,
-               let addr = current.pointee.ifa_addr,
-               addr.pointee.sa_family == UInt8(AF_INET) {
-                let sin = addr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee }
-                result.append(sin.sin_addr)
-            }
-            ptr = current.pointee.ifa_next
-        }
-        return result
+        NetworkInterfaces.activeIPv4().filter(\.supportsMulticast).map(\.address)
     }
 }
 

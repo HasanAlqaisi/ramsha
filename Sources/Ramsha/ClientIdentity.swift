@@ -91,17 +91,10 @@ final class ClientIdentity: @unchecked Sendable {
     }()
 
     private static func runOpenSSL(_ arguments: [String]) throws {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/openssl")
-        proc.arguments = arguments
-        let errors = Pipe()
-        proc.standardError = errors
-        try proc.run()
-        let detail = errors.fileHandleForReading.readDataToEndOfFile()
-        proc.waitUntilExit()
-        guard proc.terminationStatus == 0 else {
-            throw NSError(domain: "Ramsha.Identity", code: Int(proc.terminationStatus),
-                          userInfo: [NSLocalizedDescriptionKey: String(decoding: detail, as: UTF8.self)])
+        let output = try ProcessRunner.run("/usr/bin/openssl", arguments: arguments)
+        guard output.status == 0 else {
+            throw NSError(domain: "Ramsha.Identity", code: Int(output.status),
+                          userInfo: [NSLocalizedDescriptionKey: String(decoding: output.stderr, as: UTF8.self)])
         }
     }
 

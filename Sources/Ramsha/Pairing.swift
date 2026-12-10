@@ -168,25 +168,13 @@ final class PairingSession: ObservableObject {
 
     /// This Mac's address on the local network (Wi-Fi or Ethernet).
     static func localIPv4() -> String? {
-        var addresses: [(name: String, ip: String)] = []
-        var pointer: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&pointer) == 0, let first = pointer else { return nil }
-        defer { freeifaddrs(pointer) }
-        for item in sequence(first: first, next: { $0.pointee.ifa_next }) {
-            let flags = Int32(item.pointee.ifa_flags)
-            guard flags & IFF_UP != 0, flags & IFF_RUNNING != 0, flags & IFF_LOOPBACK == 0,
-                  let addr = item.pointee.ifa_addr, addr.pointee.sa_family == UInt8(AF_INET) else { continue }
-            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-            guard getnameinfo(addr, socklen_t(addr.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0
-            else { continue }
-            let ip = String(cString: host)
-            let name = String(cString: item.pointee.ifa_name)
+        let lan = NetworkInterfaces.activeIPv4().filter { iface in
             // Private LAN ranges only; skip VPN tunnels.
-            guard ip.hasPrefix("192.168.") || ip.hasPrefix("10.") || ip.range(of: #"^172\.(1[6-9]|2\d|3[01])\."#, options: .regularExpression) != nil,
-                  !name.hasPrefix("utun"), !name.hasPrefix("bridge") else { continue }
-            addresses.append((name, ip))
+            let isPrivate = iface.ip.hasPrefix("192.168.") || iface.ip.hasPrefix("10.")
+                || iface.ip.range(of: #"^172\.(1[6-9]|2\d|3[01])\."#, options: .regularExpression) != nil
+            return isPrivate && !iface.name.hasPrefix("utun") && !iface.name.hasPrefix("bridge")
         }
-        return (addresses.first { $0.name == "en0" } ?? addresses.first)?.ip
+        return (lan.first { $0.name == "en0" } ?? lan.first)?.ip
     }
 
     static func qrImage(for text: String) -> NSImage? {

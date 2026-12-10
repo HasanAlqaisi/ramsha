@@ -266,80 +266,61 @@ final class LocalSendClient: @unchecked Sendable {
         onProgress: (@Sendable (Double) -> Void)?
     ) throws -> (Int, Data) {
         if let error = ClientIdentity.shared.initializationError { throw error }
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
-        proc.arguments = ["-q", "--globoff"] + (receiverKeyPin.map { ["--proto", "=https", "--pinnedpubkey", $0] } ?? []) + args
+        let fullArgs = ["-q", "--globoff"]
+            + (receiverKeyPin.map { ["--proto", "=https", "--pinnedpubkey", $0] } ?? [])
+            + args
 
-        let stdoutPipe = Pipe()
-        let stderrPipe = Pipe()
-        proc.standardOutput = stdoutPipe
-        proc.standardError = stderrPipe
-
-        if trackAsActive {
-            lock.lock()
-            if wasCancelled {
+        var trackedProcess: Process?
+        defer {
+            if trackAsActive, let proc = trackedProcess {
+                lock.lock()
+                if activeProcess === proc { activeProcess = nil }
                 lock.unlock()
-                throw LocalSendError.cancelled
             }
-            activeProcess = proc
-            lock.unlock()
         }
 
-        var stderrBuffer = Data()
-        let stderrLock = NSLock()
-
-        if let onProgress {
-            stderrPipe.fileHandleForReading.readabilityHandler = { handle in
-                let chunk = handle.availableData
-                guard !chunk.isEmpty else { return }
-                stderrLock.lock()
-                stderrBuffer.append(chunk)
-                stderrLock.unlock()
-
-                if let text = String(data: chunk, encoding: .utf8) {
-                    // Parse percentages like " 42.3%" emitted by `curl -#`
-                    let tokens = text.components(separatedBy: CharacterSet(charactersIn: " \r\n"))
-                    for token in tokens.reversed() {
-                        if token.hasSuffix("%"), let val = Double(token.dropLast()) {
-                            let fraction = min(max(val / 100.0, 0.0), 1.0)
-                            onProgress(fraction)
-                            break
-                        }
+        let stderrHandler: (@Sendable (Data) -> Void)? = onProgress.map { progressHandler in
+            { @Sendable chunk in
+                guard let text = String(data: chunk, encoding: .utf8) else { return }
+                // Parse percentages like " 42.3%" emitted by `curl -#`
+                let tokens = text.components(separatedBy: CharacterSet(charactersIn: " \r\n"))
+                for token in tokens.reversed() {
+                    if token.hasSuffix("%"), let val = Double(token.dropLast()) {
+                        progressHandler(min(max(val / 100.0, 0.0), 1.0))
+                        break
                     }
                 }
             }
         }
 
-        try proc.run()
-        let outData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-        proc.waitUntilExit()
+        let output = try ProcessRunner.run(
+            "/usr/bin/curl",
+            arguments: fullArgs,
+            prepare: trackAsActive ? { proc in
+                self.lock.lock()
+                defer { self.lock.unlock() }
+                if self.wasCancelled { throw LocalSendError.cancelled }
+                self.activeProcess = proc
+                trackedProcess = proc
+            } : nil,
+            onStderr: stderrHandler
+        )
 
-        stderrPipe.fileHandleForReading.readabilityHandler = nil
-        let remainingErr = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-        stderrLock.lock()
-        stderrBuffer.append(remainingErr)
-        let fullErrStr = String(data: stderrBuffer, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        stderrLock.unlock()
-
-        var cancelled = false
         if trackAsActive {
             lock.lock()
-            cancelled = wasCancelled
-            if activeProcess === proc {
-                activeProcess = nil
-            }
+            let cancelled = wasCancelled
             lock.unlock()
+            if cancelled { throw LocalSendError.cancelled }
         }
 
-        if cancelled {
-            throw LocalSendError.cancelled
-        }
-
-        guard proc.terminationStatus == 0 else {
-            let cleanErr = fullErrStr.isEmpty ? "Connection failed (curl exit \(proc.terminationStatus))." : fullErrStr
+        let fullErrStr = String(data: output.stderr, encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard output.status == 0 else {
+            let cleanErr = fullErrStr.isEmpty ? "Connection failed (curl exit \(output.status))." : fullErrStr
             throw LocalSendError.connection(cleanErr)
         }
 
+        let outData = output.stdout
         // Split trailing `\n<http_code>` appended by `-w "\n%{http_code}"`
         if let lastNewline = outData.lastIndex(of: UInt8(ascii: "\n")) {
             let codeData = outData[(lastNewline + 1)...]

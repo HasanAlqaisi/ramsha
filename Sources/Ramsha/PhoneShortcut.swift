@@ -130,18 +130,11 @@ struct SavedPhone: Codable {
     }
 
     private static func capture(_ executable: String, _ arguments: [String]) throws -> String {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = arguments
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        try process.run()
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else {
+        let output = try ProcessRunner.run(executable, arguments: arguments)
+        guard output.status == 0 else {
             throw LocalSendError.connection("Could not verify the phone. Open LocalSend and retry.")
         }
-        return String(decoding: data, as: UTF8.self)
+        return String(decoding: output.stdout, as: UTF8.self)
     }
 }
 
