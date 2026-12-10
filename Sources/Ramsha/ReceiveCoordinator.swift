@@ -39,7 +39,7 @@ final class ReceiveCoordinator: ObservableObject, IncomingTransferHandler {
 
     // MARK: IncomingTransferHandler
 
-    func decide(_ request: IncomingPrepare, from ip: String?,
+    func decide(_ request: IncomingPrepare, peerFingerprint: String?,
                 completion: @escaping @Sendable (IncomingDecision) -> Void) {
         guard isEnabled, pendingDecision == nil else {
             completion(.decline)
@@ -48,36 +48,32 @@ final class ReceiveCoordinator: ObservableObject, IncomingTransferHandler {
         let sender = request.info.alias
         if let text = request.messageText {
             completion(.message)
-            Task {
-                var copy = false
-                if Settings.flag(Settings.autoCopyKey) { copy = await isOwnDevice(request, ip: ip) }
-                if copy {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(text, forType: .string)
-                }
-                show(.message(sender: sender, text: text, copied: copy), autoHideAfter: copy ? 6 : nil)
+            let copy = Settings.flag(Settings.autoCopyKey) && isOwnDevice(request, peerFingerprint: peerFingerprint)
+            if copy {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
             }
+            show(.message(sender: sender, text: text, copied: copy), autoHideAfter: copy ? 6 : nil)
             return
         }
         pendingDecision = completion
         activeSender = sender
         activeCount = request.files.count
-        Task {
-            var trusted = false
-            if Settings.flag(Settings.autoAcceptKey) { trusted = await isOwnDevice(request, ip: ip) }
-            if trusted {
-                answer(accept: true) // your own phone: no need to ask
-            } else {
-                askToAccept(request)
-            }
+        if Settings.flag(Settings.autoAcceptKey) && isOwnDevice(request, peerFingerprint: peerFingerprint) {
+            answer(accept: true) // your own phone: no need to ask
+        } else {
+            askToAccept(request)
         }
     }
 
-    /// True only when the sender is a saved device *and* proves it at its network address.
-    private func isOwnDevice(_ request: IncomingPrepare, ip: String?) async -> Bool {
-        guard let ip, let fingerprint = request.info.fingerprint?.uppercased(),
-              let saved = SavedPhone.all().first(where: { $0.fingerprint == fingerprint }) else { return false }
-        return await SavedPhone.verify(saved, ip: ip, port: request.info.port ?? 53317)
+    /// True only when the TLS connection itself proved possession of a saved device's certificate
+    /// (and it matches any fingerprint claimed in the request payload).
+    private func isOwnDevice(_ request: IncomingPrepare, peerFingerprint: String?) -> Bool {
+        guard let peerFingerprint = peerFingerprint?.uppercased(), !peerFingerprint.isEmpty else { return false }
+        if let claimed = request.info.fingerprint?.uppercased(), !claimed.isEmpty, claimed != peerFingerprint {
+            return false
+        }
+        return SavedPhone.all().contains { $0.fingerprint.uppercased() == peerFingerprint }
     }
 
     private func askToAccept(_ request: IncomingPrepare) {

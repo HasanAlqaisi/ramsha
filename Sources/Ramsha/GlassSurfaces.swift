@@ -99,18 +99,28 @@ struct ClearWindowBackground: NSViewRepresentable {
     /// Called with true when the system already provides glass behind the panel.
     var onSystemGlass: (Bool) -> Void = { _ in }
 
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
     func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        DispatchQueue.main.async { apply(from: view) }
+        let view = MarkerView()
+        let coordinator = context.coordinator
+        view.onLayout = { [weak view] in
+            guard let view else { return }
+            coordinator.scheduleSync(from: view)
+        }
+        DispatchQueue.main.async { apply(from: view, coordinator: coordinator) }
         return view
     }
 
     func updateNSView(_ view: NSView, context: Context) {
-        DispatchQueue.main.async { apply(from: view) }
+        let coordinator = context.coordinator
+        DispatchQueue.main.async { apply(from: view, coordinator: coordinator) }
     }
 
-    private func apply(from marker: NSView) {
+    private func apply(from marker: NSView, coordinator: Coordinator) {
         guard let window = marker.window, let content = window.contentView else { return }
+        coordinator.attach(to: window)
+        coordinator.syncSize(from: marker)
         window.isOpaque = false
         window.backgroundColor = .clear
         logOnce(window: window, content: content)
@@ -132,6 +142,111 @@ struct ClearWindowBackground: NSViewRepresentable {
         hideSiblings(in: root, keeping: content)
         window.invalidateShadow()
         onSystemGlass(systemGlass)
+    }
+
+    private final class MarkerView: NSView {
+        var onLayout: (() -> Void)?
+        override func setFrameSize(_ newSize: NSSize) {
+            super.setFrameSize(newSize)
+            onLayout?()
+        }
+        override func layout() {
+            super.layout()
+            onLayout?()
+        }
+    }
+
+    /// Keeps the MenuBarExtra window tightly sized to its SwiftUI content and pinned to the top edge
+    /// under the menu bar when sections appear or disappear (e.g. clearing Activity or Waiting list).
+    final class Coordinator {
+        private weak var window: NSWindow?
+        private var observers: [NSObjectProtocol] = []
+        private var anchoredMaxY: CGFloat?
+        private var anchoredScreenID: ObjectIdentifier?
+        private var syncScheduled = false
+
+        func attach(to window: NSWindow) {
+            if self.window === window {
+                if anchoredMaxY == nil, window.isVisible { captureAnchor(for: window) }
+                return
+            }
+            detach()
+            self.window = window
+            if window.isVisible { captureAnchor(for: window) }
+            let center = NotificationCenter.default
+            observers.append(center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self, weak window] _ in
+                guard let self, let window else { return }
+                self.captureAnchor(for: window)
+            })
+            observers.append(center.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak self, weak window] _ in
+                guard let self, let window else { return }
+                self.pinTopEdge(of: window)
+            })
+            observers.append(center.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
+                self?.anchoredMaxY = nil
+                self?.anchoredScreenID = nil
+            })
+            observers.append(center.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
+                self?.anchoredMaxY = nil
+                self?.anchoredScreenID = nil
+            })
+        }
+
+        func scheduleSync(from marker: NSView) {
+            guard !syncScheduled else { return }
+            syncScheduled = true
+            DispatchQueue.main.async { [weak self, weak marker] in
+                guard let self else { return }
+                self.syncScheduled = false
+                guard let marker else { return }
+                self.syncSize(from: marker)
+            }
+        }
+
+        func syncSize(from marker: NSView) {
+            guard let window = marker.window, window.isVisible else { return }
+            attach(to: window)
+            let contentHeight = ceil(marker.bounds.height)
+            guard contentHeight > 20 else { return }
+            let frame = window.frame
+            let targetHeight = window.frameRect(
+                forContentRect: NSRect(x: 0, y: 0, width: window.contentLayoutRect.width, height: contentHeight)
+            ).height
+            let targetMaxY = anchoredMaxY ?? frame.maxY
+            if abs(frame.height - targetHeight) > 1 || abs(frame.maxY - targetMaxY) > 0.5 {
+                let newFrame = NSRect(x: frame.origin.x, y: targetMaxY - targetHeight,
+                                      width: frame.width, height: targetHeight)
+                window.setFrame(newFrame, display: true)
+            }
+        }
+
+        private func captureAnchor(for window: NSWindow) {
+            guard window.isVisible, let screen = window.screen else { return }
+            anchoredMaxY = window.frame.maxY
+            anchoredScreenID = ObjectIdentifier(screen)
+        }
+
+        private func pinTopEdge(of window: NSWindow) {
+            guard window.isVisible, let screen = window.screen else { return }
+            let screenID = ObjectIdentifier(screen)
+            guard let targetMaxY = anchoredMaxY, anchoredScreenID == screenID else {
+                captureAnchor(for: window)
+                return
+            }
+            let frame = window.frame
+            if abs(frame.maxY - targetMaxY) > 0.5 {
+                window.setFrameOrigin(NSPoint(x: frame.origin.x, y: targetMaxY - frame.height))
+            }
+        }
+
+        private func detach() {
+            let center = NotificationCenter.default
+            for observer in observers { center.removeObserver(observer) }
+            observers.removeAll()
+            window = nil
+        }
+
+        deinit { detach() }
     }
 
     /// Hides system effect views outside our content. Never looks inside the content itself.

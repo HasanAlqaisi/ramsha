@@ -112,19 +112,6 @@ struct SavedPhone: Codable {
         }.value
     }
 
-    /// True when the device at this address proves it holds this saved device's key.
-    /// The name and ID a sender claims can be copied; the key can't.
-    static func verify(_ phone: SavedPhone, ip: String, port: Int) async -> Bool {
-        await Task.detached {
-            let identity = ClientIdentity.shared
-            let host = ip.contains(":") ? "[\(ip)]" : ip
-            let output = try? capture("/usr/bin/curl", ["-q", "-gks", "--max-time", "3",
-                "--cert", identity.certPath, "--key", identity.keyPath, "--pinnedpubkey", phone.keyPin,
-                "-o", "/dev/null", "-w", "%{http_code}", "--", "https://\(host):\(port)/api/localsend/v2/info"])
-            return output?.trimmingCharacters(in: .whitespacesAndNewlines) == "200"
-        }.value
-    }
-
     private static func decodePEM(_ pem: String) -> Data? {
         Data(base64Encoded: pem.split(whereSeparator: \.isNewline).filter { !$0.hasPrefix("-----") }.joined())
     }

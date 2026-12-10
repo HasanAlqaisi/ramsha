@@ -1,5 +1,7 @@
 import Foundation
+import CryptoKit
 import Network
+import Security
 
 // MARK: - Incoming transfer types
 
@@ -54,7 +56,7 @@ enum ReceiveEvent: Sendable {
 /// Main-actor side that decides whether to accept and shows progress.
 @MainActor
 protocol IncomingTransferHandler: AnyObject {
-    func decide(_ request: IncomingPrepare, from ip: String?, completion: @escaping @Sendable (IncomingDecision) -> Void)
+    func decide(_ request: IncomingPrepare, peerFingerprint: String?, completion: @escaping @Sendable (IncomingDecision) -> Void)
     func handle(_ event: ReceiveEvent)
 }
 
@@ -120,6 +122,14 @@ final class LocalSendServer: @unchecked Sendable {
                 let tls = NWProtocolTLS.Options()
                 sec_protocol_options_set_local_identity(tls.securityProtocolOptions, secIdentity)
                 sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv12)
+                // Request a client certificate (mTLS, standard in LocalSend v2.1+) so auto-accept
+                // authenticates the sender cryptographically on this connection rather than by IP.
+                sec_protocol_options_set_peer_authentication_required(tls.securityProtocolOptions, true)
+                sec_protocol_options_set_verify_block(tls.securityProtocolOptions, { _, _, completion in
+                    // LocalSend devices use self-signed certificates; trust is decided by matching
+                    // the leaf certificate's SHA-256 fingerprint against saved devices.
+                    completion(true)
+                }, queue)
                 params = NWParameters(tls: tls, tcp: NWProtocolTCP.Options())
                 tlsEnabled = true
             } else {
@@ -319,7 +329,7 @@ final class LocalSendServer: @unchecked Sendable {
             respond(connection, status: 200, body: responseInfo?() ?? Data("{}".utf8))
 
         case ("POST", "/api/localsend/v2/prepare-upload"), ("POST", "/api/localsend/v2/send-request"):
-            prepareUpload(body: body, from: request.remoteIP, connection: connection)
+            prepareUpload(body: body, connection: connection)
 
         case ("POST", "/api/localsend/v2/cancel"):
             if let id = request.query["sessionId"] { endSession(id) }
@@ -397,7 +407,22 @@ final class LocalSendServer: @unchecked Sendable {
         return total
     }
 
-    private func prepareUpload(body: Data, from ip: String?, connection: NWConnection) {
+    /// Uppercase hex SHA-256 of the peer's TLS leaf certificate on this connection, if any.
+    private static func peerCertificateFingerprint(for connection: NWConnection) -> String? {
+        guard let metadata = connection.metadata(definition: NWProtocolTLS.definition) as? NWProtocolTLS.Metadata else {
+            return nil
+        }
+        var leafDER: Data?
+        sec_protocol_metadata_access_peer_certificate_chain(metadata.securityProtocolMetadata) { cert in
+            guard leafDER == nil else { return }
+            let secCert = sec_certificate_copy_ref(cert).takeRetainedValue()
+            leafDER = SecCertificateCopyData(secCert) as Data
+        }
+        guard let der = leafDER else { return nil }
+        return SHA256.hash(data: der).map { String(format: "%02X", $0) }.joined()
+    }
+
+    private func prepareUpload(body: Data, connection: NWConnection) {
         guard let request = try? JSONDecoder().decode(IncomingPrepare.self, from: body), !request.files.isEmpty,
               Self.validatedTotal(request.files) != nil else {
             respond(connection, status: 400, body: Data())
@@ -410,12 +435,13 @@ final class LocalSendServer: @unchecked Sendable {
             respond(connection, status: 409, body: Data("{\"message\":\"Busy\"}".utf8))
             return
         }
+        let peerFingerprint = Self.peerCertificateFingerprint(for: connection)
         Task { @MainActor [weak self] in
             guard let self, let handler = self.handler else {
                 self?.respond(connection, status: 403, body: Data())
                 return
             }
-            handler.decide(request, from: ip) { decision in
+            handler.decide(request, peerFingerprint: peerFingerprint) { decision in
                 self.queue.async { self.finishPrepare(request, decision: decision, connection: connection) }
             }
         }

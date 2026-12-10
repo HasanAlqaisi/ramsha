@@ -195,12 +195,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
             sendDirect(ClipboardReader.files(from: pasteboard), emptyMessage: "Nothing to send was shared.")
             pasteboard.clearContents()
         case "clipboard":
+            guard confirmExternalSend(
+                title: "Send your clipboard?",
+                detail: "A link asked Ramsha to send your current clipboard to \(currentSendTargetName)."
+            ) else { return }
             sendClipboard()
         case "tab":
+            guard confirmExternalSend(
+                title: "Send your current browser tab?",
+                detail: "A link asked Ramsha to send the address of your front browser tab to \(currentSendTargetName)."
+            ) else { return }
             sendBrowserTab()
         case "text":
             // ramsha://text?value=Hello
             if let text = url.queryValues("value").first, let file = ClipboardReader.textFile(text) {
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let preview = trimmed.count > 160 ? String(trimmed.prefix(160)) + "…" : trimmed
+                guard confirmExternalSend(
+                    title: "Send text from a link?",
+                    detail: "A link asked Ramsha to send this text to \(currentSendTargetName):\n\n\(preview)"
+                ) else { return }
                 sendDirect([file])
             } else {
                 sendDirect([], emptyMessage: "There was no text to send.")
@@ -208,7 +222,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
         case "send":
             // ramsha://send?path=/Users/me/a.pdf&path=/Users/me/Photos
             let urls = url.queryValues("path").map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
-            sendDirect(TransferFile.expand(urls: urls), emptyMessage: "Those files couldn't be found.")
+            let files = TransferFile.expand(urls: urls)
+            guard !files.isEmpty else {
+                sendDirect([], emptyMessage: "Those files couldn't be found.")
+                return
+            }
+            let shown = urls.prefix(5).map { ($0.path as NSString).abbreviatingWithTildeInPath }
+            let extra = urls.count > 5 ? "\n… and \(urls.count - 5) more" : ""
+            let summary = files.count == 1 ? "1 file" : "\(files.count) files"
+            guard confirmExternalSend(
+                title: "Send \(summary) from a link?",
+                detail: "A link asked Ramsha to send to \(currentSendTargetName):\n\n\(shown.joined(separator: "\n"))\(extra)"
+            ) else { return }
+            sendDirect(files)
         case "pair":
             showMainWindow()
             store.showPairing = true
@@ -217,6 +243,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
         default:
             showMainWindow()
         }
+    }
+
+    private var currentSendTargetName: String {
+        switch SendTarget.current {
+        case .all:
+            return "all saved devices"
+        case .device:
+            return SendTarget.current.savedDevice?.displayName ?? "your phone"
+        case .myPhone:
+            return SavedPhone.load()?.displayName ?? "your phone"
+        }
+    }
+
+    /// Requires an explicit click on Send before acting on an externally opened `ramsha://` link.
+    /// Cancel is the default button so stray Return/Escape presses can't approve a link.
+    private func confirmExternalSend(title: String, detail: String) -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = title
+        alert.informativeText = detail
+        alert.addButton(withTitle: "Cancel")
+        let sendButton = alert.addButton(withTitle: "Send")
+        sendButton.keyEquivalent = ""
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertSecondButtonReturn
     }
 
     // MARK: Actions

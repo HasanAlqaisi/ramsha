@@ -75,6 +75,7 @@ struct MenuPanelView: View {
         }
         .padding(8)
         .frame(width: RamshaMetrics.menuBarPanelWidth)
+        .fixedSize(horizontal: false, vertical: true)
         .background(WindowGlassBackground(cornerRadius: Brand.Radius.card, drawsGlass: !systemGlass))
         .background(ClearWindowBackground { found in if systemGlass != found { systemGlass = found } })
         .foregroundColor(Brand.ink)
