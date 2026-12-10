@@ -6,7 +6,7 @@
 #   --universal  Apple Silicon + Intel in one app (what releases ship). Default: this Mac's chip only.
 #   --out DIR    Where Ramsha.app goes. Default: .build/app
 #
-# Version: the VERSION file (e.g. 1.2.0). Build number: the commit count, so every release is higher.
+# Version: the VERSION file (e.g. 1.2.0). Build number: the BUILD file at the repo root.
 # Signing: the "Ramsha Code Signing" certificate in your keychain (made once; see RELEASING.md). Signing
 # every build with the same certificate lets macOS remember Ramsha's permissions across updates.
 # Without it the build is ad-hoc signed, which is fine for trying things out locally.
@@ -26,7 +26,7 @@ done
 
 cd "$ROOT_DIR"
 VERSION="$(tr -d '[:space:]' < VERSION)"
-BUILD="${RAMSHA_BUILD:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}"
+BUILD="${RAMSHA_BUILD:-$(tr -d '[:space:]' < BUILD)}"
 IDENTITY="${RAMSHA_SIGN_IDENTITY:-}"
 if [[ -z "$IDENTITY" ]]; then
   IDENTITY="$(security find-identity -p codesigning 2>/dev/null | awk -F'"' '/"Ramsha Code Signing"/ {split($0, a, " "); print a[2]; exit}')"

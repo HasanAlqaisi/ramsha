@@ -8,7 +8,7 @@
 #              http://localhost:8765. See RELEASING.md for how to point Ramsha at it.
 #   --publish  Also tags v<version>, creates the GitHub release with Ramsha.zip, and pushes the feed.
 #
-# Bump VERSION first. The build number is the commit count, so commit before releasing.
+# Bump VERSION first. --publish increments BUILD and commits it with the feed.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -28,7 +28,7 @@ done
 
 cd "$ROOT_DIR"
 VERSION="$(tr -d '[:space:]' < VERSION)"
-BUILD="${RAMSHA_BUILD:-$(git rev-list --count HEAD)}"
+BUILD="${RAMSHA_BUILD:-$(tr -d '[:space:]' < BUILD)}"
 DIST="$ROOT_DIR/dist"
 
 if [[ $PUBLISH == 1 ]]; then
@@ -47,7 +47,7 @@ fi
 
 echo "1/3 Building Ramsha $VERSION ($BUILD) for Apple Silicon and Intel..."
 rm -rf "$DIST/build"
-"$ROOT_DIR/scripts/build-app.sh" --universal --out "$DIST/build"
+RAMSHA_BUILD="$BUILD" "$ROOT_DIR/scripts/build-app.sh" --universal --out "$DIST/build"
 codesign -d -r- "$DIST/build/Ramsha.app" 2>&1 | grep -q 'certificate root' \
   || { echo "This build is ad-hoc signed. Releases must be signed with the Ramsha certificate (see RELEASING.md)." >&2; exit 1; }
 
@@ -100,12 +100,14 @@ if [[ $LOCAL == 1 ]]; then
 fi
 
 if [[ $PUBLISH == 1 ]]; then
-  git add docs/appcast.xml
-  git commit -m "Release $VERSION"
   git tag "v$VERSION"
-  git push origin HEAD "v$VERSION"
+  git push origin "v$VERSION"
   gh release create "v$VERSION" "$ZIP" --repo "$REPO" --title "Ramsha $VERSION" --notes "${NOTES:-Ramsha $VERSION}"
+  printf '%s\n' "$((BUILD + 1))" > BUILD
+  git add BUILD docs/appcast.xml
+  git commit -m "Release $VERSION"
+  git push origin HEAD
   echo "Published v$VERSION. Users get it at their next daily check."
 else
-  echo "Not published. Check it, then run again with --publish (or upload $ZIP and commit docs/appcast.xml yourself)."
+  echo "Not published. Check it, then reset docs/appcast.xml and run again with --publish."
 fi

@@ -121,6 +121,8 @@ final class LocalSendClient: @unchecked Sendable {
         files: [TransferFile],
         senderAlias: String,
         senderFingerprint: String,
+        senderPort: Int = 53317,
+        senderProtocol: String = "https",
         pin: String? = nil
     ) async throws -> PrepareUploadResponse? {
         var components = URLComponents(string: "\(device.baseURLString)/api/localsend/v2/prepare-upload")
@@ -150,8 +152,8 @@ final class LocalSendClient: @unchecked Sendable {
                 deviceModel: "macOS",
                 deviceType: "desktop",
                 fingerprint: senderFingerprint,
-                port: 53317,
-                protocol: "https",
+                port: senderPort,
+                protocol: senderProtocol,
                 download: false
             ),
             files: fileMap

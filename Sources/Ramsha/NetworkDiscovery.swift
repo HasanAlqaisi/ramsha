@@ -226,6 +226,7 @@ final class NetworkDiscovery: ObservableObject {
     let localAlias: String
 
     private let defaultPort = 53317
+    private let maxDevices = 64
     private let transport = MulticastTransport()
     /// Answers discovery and, when a handler is attached, receives files.
     let registerServer = LocalSendServer()
@@ -397,6 +398,9 @@ final class NetworkDiscovery: ObservableObject {
         if let idx = devices.firstIndex(where: { $0.fingerprint == device.fingerprint || ($0.ip == device.ip && $0.port == device.port) }) {
             devices[idx] = device
         } else {
+            // Anyone on the network can announce, so keep the list bounded.
+            if devices.count >= maxDevices { pruneStaleDevices() }
+            guard devices.count < maxDevices else { return }
             devices.append(device)
             devices.sort { $0.alias.localizedCaseInsensitiveCompare($1.alias) == .orderedAscending }
         }

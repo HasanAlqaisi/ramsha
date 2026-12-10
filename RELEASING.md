@@ -20,7 +20,7 @@ security import ramsha-signing.p12 -k ~/Library/Keychains/login.keychain-db -P "
 
 ## Making a release
 
-1. Bump `VERSION` (e.g. `1.0.1`) and commit. The build number is the commit count, so it always goes up.
+1. Bump `VERSION` (e.g. `1.0.1`) and commit. The build number comes from the `BUILD` file at the repo root.
 2. Run:
 
    ```bash
@@ -29,7 +29,7 @@ security import ramsha-signing.p12 -k ~/Library/Keychains/login.keychain-db -P "
    ```
 
    This builds a universal app (Apple Silicon + Intel), signs it, zips it into `dist/Ramsha.zip`, signs the zip for Sparkle and adds the release to `docs/appcast.xml`.
-3. When you're happy, run it again with `--publish`. That tags `v<version>`, creates the GitHub release with `Ramsha.zip`, and pushes the feed. Users get the update at their next daily check.
+3. When you're happy, revert `docs/appcast.xml` (`git checkout -- docs/appcast.xml`) and run it again with `--publish`. That tags `v<version>`, creates the GitHub release with `Ramsha.zip`, increments `BUILD`, and commits and pushes `BUILD` and the feed. Users get the update at their next daily check.
 
 ## Where things are served
 

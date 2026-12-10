@@ -37,6 +37,19 @@ main() {
          "$HOME/Library/HTTPStorages/app.tryramsha.ramsha" \
          "$HOME/Library/Saved Application State/app.tryramsha.ramsha.savedState"
 
+  # On macOS 13/14, importing the local TLS identity leaves a "Ramsha" identity in the login keychain.
+  # Match exact label "Ramsha" and delete by hash so other certs (e.g. "Ramsha Code Signing") aren't touched.
+  local login_kc="$HOME/Library/Keychains/login.keychain-db"
+  local hashes
+  hashes="$(security find-certificate -a -c "Ramsha" -Z "$login_kc" 2>/dev/null | awk '
+    /^SHA-1 hash:/ { sha = $3 }
+    /"labl"<blob>="Ramsha"$/ { if (sha != "") print sha; sha = "" }
+  ' || true)"
+  for sha in $hashes; do
+    security delete-identity -Z "$sha" "$login_kc" 2>/dev/null \
+      || security delete-certificate -Z "$sha" "$login_kc" 2>/dev/null || true
+  done
+
   echo ""
   echo "Ramsha is uninstalled. Files you received are still in Downloads."
   echo "If Ramsha still shows in System Settings > General > Login Items, remove it there."

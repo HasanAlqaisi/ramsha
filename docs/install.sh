@@ -37,8 +37,7 @@ main() {
   fi
 
   echo "Checking the signature..."
-  if ! codesign --verify --deep --strict "$tmp/Ramsha.app" 2>/dev/null \
-     || ! codesign -d -r- "$tmp/Ramsha.app" 2>&1 | grep -qi "H\"$cert_sha1\""; then
+  if ! codesign --verify --deep --strict -R "=certificate leaf = H\"$cert_sha1\"" "$tmp/Ramsha.app" 2>/dev/null; then
     echo "Ramsha.app isn't signed by Ramsha's certificate, so it wasn't installed." >&2; exit 1
   fi
 

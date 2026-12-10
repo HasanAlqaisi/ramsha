@@ -249,6 +249,8 @@ final class RamshaStore: ObservableObject {
                     files: filesToSend,
                     senderAlias: discovery.localAlias,
                     senderFingerprint: discovery.localFingerprint,
+                    senderPort: discovery.registerServer.listeningPort,
+                    senderProtocol: discovery.registerServer.scheme,
                     pin: pin
                 )
 
