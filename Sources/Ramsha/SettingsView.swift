@@ -189,9 +189,7 @@ struct SettingsView: View {
 
     private func deviceRow(_ saved: SavedPhone) -> some View {
         let isMine = saved.fingerprint == store.savedPhone?.fingerprint
-        let online = discovery.devices.contains {
-            $0.protocolScheme == "https" && $0.fingerprint.uppercased() == saved.fingerprint
-        }
+        let online = discovery.onlineDevice(for: saved) != nil
         return row {
             StatusShape(kind: online ? .ready : .away)
             VStack(alignment: .leading, spacing: 0) {

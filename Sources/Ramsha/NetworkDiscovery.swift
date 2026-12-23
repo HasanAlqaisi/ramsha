@@ -324,6 +324,12 @@ final class NetworkDiscovery: ObservableObject {
         }
     }
 
+    /// The saved device as it is on the network now, or nil when it's away.
+    /// Saved devices are recognised by their encryption key, so one that turned encryption off doesn't count.
+    func onlineDevice(for saved: SavedPhone) -> LocalSendDevice? {
+        devices.first { $0.protocolScheme == "https" && $0.fingerprint.uppercased() == saved.fingerprint }
+    }
+
     func rememberDevice(_ device: LocalSendDevice) {
         saveRecentIP("\(device.ip):\(device.port)")
     }
