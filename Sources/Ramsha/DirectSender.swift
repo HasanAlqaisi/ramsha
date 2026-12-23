@@ -99,8 +99,7 @@ final class DirectSender: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        if case .uploading = store.transferState { store.cancelTransfer() }
-        if case .waitingForAcceptance = store.transferState { store.cancelTransfer() }
+        if store.transferState.isActive { store.cancelTransfer() }
         DispatchQueue.main.async { self.finish() }
     }
 

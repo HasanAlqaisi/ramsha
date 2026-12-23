@@ -269,6 +269,7 @@ struct PickerView: View {
     }
 
     private func handleDrop(providers: [NSItemProvider]) -> Bool {
+        guard !store.transferState.isActive else { return false } // would swap the files under a running send
         var collected: [URL] = []
         let group = DispatchGroup()
         for provider in providers {

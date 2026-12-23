@@ -97,6 +97,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
         MediaShrinker.removeLeftovers()
         NSApp.setActivationPolicy(.accessory)
         store.onDone = { [weak self] in self?.mainWindow?.performClose(nil) }
+        // Never lose a send: from the window too, it waits when the phone is away.
+        store.onPhoneOffline = { [weak self] files in
+            guard let self else { return false }
+            self.queueForLater(files, for: self.store.target?.fingerprint)
+            return true
+        }
         store.onSendToAll = { [weak self] files in self?.sendDirect(files) }
         store.onOpenSettings = { [weak self] in self?.showSettings() }
         store.onOpenTour = { [weak self] in self?.showTour() }
@@ -180,7 +186,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
     func application(_ application: NSApplication, open urls: [URL]) {
         handledLaunchRequest = true
         let files = urls.filter(\.isFileURL)
-        if !files.isEmpty { store.setURLs(files) }
+        if !files.isEmpty {
+            if store.transferState.isActive {
+                // The window is busy sending, so these get their own bubble.
+                sendDirect(TransferFile.expand(urls: files))
+                return
+            }
+            store.setURLs(files)
+        }
         store.discovery.refresh()
         showMainWindow(resetState: false)
     }
@@ -429,7 +442,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
     func showMainWindow(resetState: Bool = true) {
         if resetState {
             switch store.transferState {
-            case .completed, .failed: store.clearFiles()
+            case .completed, .failed, .queued: store.clearFiles()
             default: break
             }
         }
@@ -473,8 +486,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
         guard let window = notification.object as? NSWindow else { return }
         if window === mainWindow {
             switch store.transferState {
-            case .uploading, .waitingForAcceptance: store.cancelTransfer()
-            case .completed, .failed: store.clearFiles()
+            case .completed, .failed, .queued: store.clearFiles()
+            case let state where state.isActive: store.cancelTransfer()
             default: break
             }
         }
