@@ -65,9 +65,7 @@ final class LocalSendClient: @unchecked Sendable {
             DispatchQueue.global(qos: .utility).async {
                 _ = try? self.runCurlSync(
                     args: [
-                        "-sS", "-k",
-                        "--cert", ClientIdentity.shared.certPath,
-                        "--key", ClientIdentity.shared.keyPath,
+                        "-sS",
                         "--connect-timeout", "3",
                         "--max-time", "5",
                         "-X", "POST",
@@ -84,9 +82,7 @@ final class LocalSendClient: @unchecked Sendable {
         for scheme in ["https", "http"] {
             let urlStr = "\(scheme)://\(ip):\(port)/api/localsend/v2/info"
             let args = [
-                "-sS", "-k",
-                "--cert", ClientIdentity.shared.certPath,
-                "--key", ClientIdentity.shared.keyPath,
+                "-sS",
                 "--connect-timeout", "3",
                 "--max-time", "4",
                 "-w", "\n%{http_code}",
@@ -166,9 +162,7 @@ final class LocalSendClient: @unchecked Sendable {
         defer { try? FileManager.default.removeItem(at: tmpBody) }
 
         let args = [
-            "-sS", "-k",
-            "--cert", ClientIdentity.shared.certPath,
-            "--key", ClientIdentity.shared.keyPath,
+            "-sS",
             "--connect-timeout", "10",
             "--max-time", "120",
             "-X", "POST",
@@ -218,10 +212,7 @@ final class LocalSendClient: @unchecked Sendable {
         // `-T <file> -X POST` streams directly from disk with Content-Length and zero RAM buffering,
         // and `-#` writes live percentage progress to stderr.
         let args = [
-            "-k",
             "-#",
-            "--cert", ClientIdentity.shared.certPath,
-            "--key", ClientIdentity.shared.keyPath,
             "--connect-timeout", "10",
             "-X", "POST",
             "-H", "Content-Type: application/octet-stream",
@@ -266,7 +257,9 @@ final class LocalSendClient: @unchecked Sendable {
         onProgress: (@Sendable (Double) -> Void)?
     ) throws -> (Int, Data) {
         if let error = ClientIdentity.shared.initializationError { throw error }
-        let fullArgs = ["-q", "--globoff"]
+        // -k: devices use self-signed certificates; saved ones are checked by their pinned key instead.
+        let fullArgs = ["-q", "--globoff", "-k",
+                        "--cert", ClientIdentity.shared.certPath, "--key", ClientIdentity.shared.keyPath]
             + (receiverKeyPin.map { ["--proto", "=https", "--pinnedpubkey", $0] } ?? [])
             + args
 
