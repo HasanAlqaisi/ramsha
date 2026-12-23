@@ -3,6 +3,8 @@ import Foundation
 enum LocalSendError: LocalizedError {
     case invalidAddress
     case connection(String)
+    /// Nothing accepted the connection, so the device certainly got nothing.
+    case unreachable(String)
     case pinRequired
     case rejected
     case busy
@@ -12,7 +14,7 @@ enum LocalSendError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .connection(let message):
+        case .connection(let message), .unreachable(let message):
             return message
         case .invalidAddress:
             return "Invalid IP address."
@@ -110,6 +112,39 @@ final class LocalSendClient: @unchecked Sendable {
             }
         }
         throw LocalSendError.connection("Could not reach LocalSend at \(ip):\(port). Make sure LocalSend is open on your phone.")
+    }
+
+    enum Presence {
+        case present(LocalSendDevice)
+        /// Nothing is listening there any more, or another device has the address now.
+        case gone
+        /// Asleep, or slow Wi-Fi: it may still be there.
+        case noAnswer
+    }
+
+    /// Asks a device we already know whether LocalSend is still open on it.
+    func checkPresence(of device: LocalSendDevice) async -> Presence {
+        let args = [
+            "-sS",
+            "--connect-timeout", "2",
+            "--max-time", "3",
+            "-w", "\n%{http_code}",
+            "\(device.baseURLString)/api/localsend/v2/info"
+        ]
+        do {
+            let (_, body) = try await runCurl(args: args, trackAsActive: false)
+            var current = device
+            current.lastSeen = Date()
+            if let info = try? JSONDecoder().decode(DeviceInfoResponse.self, from: body) {
+                guard info.fingerprint.uppercased() == device.fingerprint.uppercased() else { return .gone }
+                current.alias = info.alias
+            }
+            return .present(current)
+        } catch LocalSendError.unreachable {
+            return .gone
+        } catch {
+            return .noAnswer
+        }
     }
 
     func prepareUpload(
@@ -310,7 +345,8 @@ final class LocalSendClient: @unchecked Sendable {
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard output.status == 0 else {
             let cleanErr = fullErrStr.isEmpty ? "Connection failed (curl exit \(output.status))." : fullErrStr
-            throw LocalSendError.connection(cleanErr)
+            // 7: couldn't connect (refused, or no such host).
+            throw output.status == 7 ? LocalSendError.unreachable(cleanErr) : LocalSendError.connection(cleanErr)
         }
 
         let outData = output.stdout

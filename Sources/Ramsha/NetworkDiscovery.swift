@@ -214,6 +214,13 @@ final class NetworkDiscovery: ObservableObject {
     private let recentIPsKey = "Ramsha.recentDeviceIPs"
     private let probeClient = LocalSendClient()
 
+    /// Open devices answer every announcement (one each 3 s), so one that misses a round is asked directly.
+    private let quietAfter: TimeInterval = 4
+    /// How long a device that neither answers nor refuses stays listed.
+    private let noAnswerLimit: TimeInterval = 10
+    private let maxPresenceChecks = 4
+    private var checkingPresence: Set<String> = []
+
     init() {
         self.localFingerprint = ClientIdentity.shared.fingerprint
         self.localAlias = Host.current().localizedName ?? "Mac"
@@ -276,6 +283,7 @@ final class NetworkDiscovery: ObservableObject {
             announceTimer?.invalidate()
             announceTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in
                 Task { @MainActor in
+                    self?.checkQuietDevices()
                     self?.sendAnnouncement()
                     self?.pruneStaleDevices()
                 }
@@ -388,6 +396,45 @@ final class NetworkDiscovery: ObservableObject {
             guard devices.count < maxDevices else { return }
             devices.append(device)
             devices.sort { $0.alias.localizedCaseInsensitiveCompare($1.alias) == .orderedAscending }
+        }
+    }
+
+    /// Makes sure a listed device is still there before sending to it. Drops it from the list if it isn't.
+    func confirm(_ device: LocalSendDevice) async -> LocalSendDevice? {
+        if case .present(let current) = await probeClient.checkPresence(of: device) {
+            upsertDevice(current)
+            return current
+        }
+        drop(device)
+        return nil
+    }
+
+    /// Takes a device off the list, unless it was heard from since `device` was read.
+    func drop(_ device: LocalSendDevice) {
+        devices.removeAll { $0.fingerprint == device.fingerprint && $0.lastSeen <= device.lastSeen }
+    }
+
+    /// LocalSend doesn't say goodbye when it closes, so ask the devices that went quiet.
+    private func checkQuietDevices() {
+        let quiet = devices
+            .filter { $0.lastSeen < Date().addingTimeInterval(-quietAfter) && !checkingPresence.contains($0.fingerprint) }
+            .sorted { $0.lastSeen < $1.lastSeen }
+            .prefix(max(0, maxPresenceChecks - checkingPresence.count))
+        for device in quiet {
+            checkingPresence.insert(device.fingerprint)
+            Task {
+                let presence = await probeClient.checkPresence(of: device)
+                checkingPresence.remove(device.fingerprint)
+                switch presence {
+                case .present(let current):
+                    // Only refresh a device that is still listed as it was when we asked.
+                    if devices.contains(device) { upsertDevice(current) }
+                case .gone:
+                    drop(device)
+                case .noAnswer:
+                    if device.lastSeen < Date().addingTimeInterval(-noAnswerLimit) { drop(device) }
+                }
+            }
         }
     }
 
