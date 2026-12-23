@@ -21,7 +21,7 @@ struct RamshaApp: App {
 enum GlyphState { case idle, sending, offline }
 
 /// The ر with its echo, one colour, so macOS tints it for light and dark menu bars.
-/// While sending, the echo pulses (35% ↔ 100%, about 1.2 s; held at 35% with Reduce Motion).
+/// While sending, the echo turns coral and pulses (35% ↔ 100%, about 1.2 s; held at 35% with Reduce Motion).
 /// When My Phone is away, the whole glyph dims to 45%.
 struct MenuBarGlyph: View {
     @ObservedObject var app: AppDelegate
@@ -29,7 +29,7 @@ struct MenuBarGlyph: View {
 
     private var image: NSImage {
         switch app.glyphState {
-        case .sending: return (!reduceMotion && app.sendingPulseBright) ? Self.idle : Self.sending
+        case .sending: return (!reduceMotion && app.sendingPulseBright) ? Self.sendingBright : Self.sendingDim
         case .offline: return Self.offline
         case .idle: return Self.idle
         }
@@ -49,8 +49,33 @@ struct MenuBarGlyph: View {
         image.isTemplate = true
         return image
     }
+    /// The ر in the menu bar's own colour and its echo in the brand coral. Two colours can't be a template,
+    /// so this picks black or white itself: macOS draws it again whenever the menu bar turns light or dark.
+    private static func sending(echoOpacity: CGFloat) -> NSImage {
+        let letter = load("RamshaGlyph-letterTemplate"), echo = load("RamshaGlyph-echoTemplate")
+        let image = NSImage(size: letter.size, flipped: false) { rect in
+            let dark = NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua, .vibrantLight, .vibrantDark])
+                .map { $0 == .darkAqua || $0 == .vibrantDark } ?? false
+            tinted(letter, dark ? .white : .black).draw(in: rect)
+            tinted(echo, NSColor(Color(hex: dark ? 0xFF8760 : 0xE9643F))).draw(in: rect, from: .zero, operation: .sourceOver, fraction: echoOpacity)
+            return true
+        }
+        image.cacheMode = .never
+        return image
+    }
+
+    private static func tinted(_ glyph: NSImage, _ color: NSColor) -> NSImage {
+        NSImage(size: glyph.size, flipped: false) { rect in
+            glyph.draw(in: rect)
+            color.set()
+            rect.fill(using: .sourceAtop)
+            return true
+        }
+    }
+
     static let idle = load("RamshaGlyph-idleTemplate")
-    static let sending = load("RamshaGlyph-sendingTemplate")
+    private static let sendingDim = sending(echoOpacity: 0.35)
+    private static let sendingBright = sending(echoOpacity: 1)
     static let offline = load("RamshaGlyph-offlineTemplate")
 }
 

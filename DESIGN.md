@@ -38,7 +38,7 @@ Why: peach glass feels warm and personal; coral stays unmistakable because it on
   - Away / waiting: blue-violet ring
   - Failed: red rotated diamond
   - Searching: dashed neutral ring
-- **Menu bar glyph:** three template states (`RamshaGlyph-idleTemplate`, `RamshaGlyph-sendingTemplate`, `RamshaGlyph-offlineTemplate`) driven by active transfer and My Phone online state.
+- **Menu bar glyph:** three states: idle and offline (`RamshaGlyph-idleTemplate`, `RamshaGlyph-offlineTemplate`), and sending (`RamshaGlyph-letterTemplate` + `RamshaGlyph-echoTemplate`), driven by active transfer and My Phone online state. macOS tints idle and offline; while sending, the ر keeps the menu bar's colour and only its echo turns `coral` and pulses.
 
 ## Type
 
