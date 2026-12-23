@@ -60,6 +60,7 @@ final class DirectSender: NSObject, NSWindowDelegate {
         case .completed: return 6
         case .queued: return 7
         case .failed: return 8
+        case .waitingTurn: return 9
         }
     }
 

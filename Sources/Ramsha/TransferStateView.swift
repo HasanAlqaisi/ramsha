@@ -36,6 +36,11 @@ struct TransferStateView: View {
             StateHeading(title: "Finding \(targetName)", detail: "Make sure LocalSend is open on your phone.")
             buttons { cancelButton }
 
+        case .waitingTurn(let deviceName):
+            RadarRings(symbol: "smartphone").frame(height: 120)
+            StateHeading(title: "Next in line for \(deviceName)", detail: "It goes as soon as the send before it is done.")
+            buttons { cancelButton }
+
         case .waitingForAcceptance(let deviceName):
             AcceptPhone().frame(height: 120)
             StateHeading(title: "Waiting for \(deviceName)",
@@ -54,14 +59,14 @@ struct TransferStateView: View {
                     .disabled(store.pinInput.trimmingCharacters(in: .whitespaces).isEmpty)
             }
 
-        case .uploading(let deviceName, let current, let total, let fileName, let progress):
-            let fraction = total > 0 ? min(max((Double(current - 1) + progress) / Double(total), 0), 1) : progress
+        case .uploading(let deviceName, _, let total, let fileName, let sentBytes, let totalBytes):
+            let fraction = store.transferState.uploadFraction ?? 0
             SendingRing(value: fraction).frame(height: 120)
             StateHeading(title: "Sending to \(deviceName)", detail: total > 1 ? "\(total) files" : fileName)
             VStack(spacing: 8) {
                 GlowProgressBar(value: fraction)
                 HStack {
-                    Text(sentAmount(fraction))
+                    Text(sentAmount(sentBytes, of: totalBytes))
                         .font(.system(size: 12, weight: .medium))
                         .foregroundColor(Brand.inkSoft)
                     Spacer()
@@ -123,11 +128,9 @@ struct TransferStateView: View {
         }
     }
 
-    /// "7.7 of 12.4 MB": the share of the chosen files already sent.
-    private func sentAmount(_ fraction: Double) -> String {
-        let total = store.files.reduce(Int64(0)) { $0 + $1.size }
+    /// "7.7 MB of 12.4 MB": how much of what is really going (after shrinking) has been sent.
+    private func sentAmount(_ sent: Int64, of total: Int64) -> String {
         guard total > 0 else { return "" }
-        let sent = Int64(Double(total) * fraction)
         return "\(ByteCountFormatter.string(fromByteCount: sent, countStyle: .file)) of \(ByteCountFormatter.string(fromByteCount: total, countStyle: .file))"
     }
 

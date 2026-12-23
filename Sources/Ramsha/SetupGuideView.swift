@@ -340,20 +340,11 @@ struct SendHUDView: View {
     }
 
     private var canCancel: Bool {
-        switch store.transferState {
-        case .findingPhone, .preparing, .waitingForAcceptance, .uploading:
-            return true
-        default:
-            return false
-        }
+        store.transferState.isActive
     }
 
     /// The whole send, across all its files.
-    private var uploadFraction: Double? {
-        guard case .uploading(_, let index, let total, _, let progress) = store.transferState else { return nil }
-        guard total > 0 else { return progress }
-        return min(max((Double(index - 1) + progress) / Double(total), 0), 1)
-    }
+    private var uploadFraction: Double? { store.transferState.uploadFraction }
 
     private var failureMessage: String? {
         if case .failed(let message) = store.transferState { return message }
@@ -394,8 +385,9 @@ struct SendHUDView: View {
         switch store.transferState {
         case .completed(let device, let count): return count == 1 ? "Sent to \(device)" : "Sent \(count) files to \(device)"
         case .queued(let device): return "Will send when \(device) is back"
-        case .uploading(let device, _, _, _, _): return "Sending to \(device)…"
+        case .uploading(let device, _, _, _, _, _): return "Sending to \(device)…"
         case .preparing: return "Getting files ready…"
+        case .waitingTurn(let device): return "Next in line for \(device)…"
         case .waitingForAcceptance: return "Tap Accept on your phone."
         case .pinRequired: return "Enter the PIN in Ramsha."
         case .failed: return "Couldn't send"

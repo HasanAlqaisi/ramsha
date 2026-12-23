@@ -331,7 +331,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
         let sender = DirectSender(discovery: store.discovery)
         sender.store.target = target
         sender.store.onPhoneOffline = { [weak self] files in
-            self?.queue.add(files, for: target?.fingerprint)
+            self?.queueForLater(files, for: target?.fingerprint)
             return self != nil
         }
         sender.onFinish = { [weak self, weak sender] state in
@@ -343,11 +343,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
     }
 
     private func updateGlyph() {
-        let sending: Bool
-        switch store.transferState {
-        case .findingPhone, .preparing, .waitingForAcceptance, .uploading: sending = true
-        default: sending = !senders.isEmpty
-        }
+        let sending = store.transferState.isActive || !senders.isEmpty
         let away = discoverySettled && store.savedPhone.map { !onlineSaved.contains($0.fingerprint) } == true
         let state: GlyphState = sending ? .sending : away ? .offline : .idle
         if glyphState != state {
@@ -380,6 +376,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
         sendDirect(files, to: store.savedDevices.first { $0.fingerprint == entry.deviceFingerprint })
     }
 
+    private func queueForLater(_ files: [TransferFile], for fingerprint: String?) {
+        queue.add(files, for: fingerprint)
+        // The device may have come back in this very moment; its return wouldn't be noticed again.
+        DispatchQueue.main.async { [weak self] in self?.flushQueue() }
+    }
+
     /// Sends waiting items one at a time, each to its device once that device is online.
     func flushQueue() {
         let defaultFingerprint = store.savedPhone?.fingerprint
@@ -400,8 +402,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
             guard let self else { return }
             self.senders.removeAll { $0 === sender }
             self.isFlushingQueue = false
-            if case .queued = state { return }
-            self.queue.remove(item.id)
+            // If it's queued, the item stays. Look again anyway: its device may be back by now.
+            if case .queued = state {} else { self.queue.remove(item.id) }
             self.flushQueue()
         }
         senders.append(sender)

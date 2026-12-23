@@ -39,17 +39,12 @@ enum LocalSendError: LocalizedError {
 
 /// LocalSend v2 HTTP/mTLS client backed by macOS's native `/usr/bin/curl`
 /// so self-signed TLS 1.3 + client certificates (mTLS) work reliably with LocalSend 2.0–2.2+.
+/// One client per send, so cancelling a send can never affect the next one.
 final class LocalSendClient: @unchecked Sendable {
     var receiverKeyPin: String?
     private let lock = NSLock()
     private var activeProcess: Process?
     private var wasCancelled = false
-
-    func resetCancellation() {
-        lock.lock()
-        wasCancelled = false
-        lock.unlock()
-    }
 
     func cancelActiveTransfer(device: LocalSendDevice? = nil, sessionId: String? = nil) {
         lock.lock()

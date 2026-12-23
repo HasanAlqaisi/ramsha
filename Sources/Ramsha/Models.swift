@@ -104,13 +104,32 @@ enum TransferState: Equatable {
     case findingPhone
     /// Making big photos and videos smaller before sending.
     case preparing
+    /// Another send to the same device is still going; LocalSend takes one at a time.
+    case waitingTurn(deviceName: String)
     case waitingForAcceptance(deviceName: String)
     case pinRequired(device: LocalSendDevice)
-    case uploading(deviceName: String, currentFileIndex: Int, totalFiles: Int, fileName: String, progress: Double)
+    case uploading(deviceName: String, currentFileIndex: Int, totalFiles: Int, fileName: String,
+                   sentBytes: Int64, totalBytes: Int64)
     case completed(deviceName: String, fileCount: Int)
     /// My Phone was offline; the files wait and send when it comes back.
     case queued(deviceName: String)
     case failed(message: String)
+
+    /// How far along the whole send is, across all its files. Nil unless uploading.
+    var uploadFraction: Double? {
+        guard case .uploading(_, let index, let count, _, let sent, let total) = self else { return nil }
+        // Only empty files: there are no bytes to count.
+        guard total > 0 else { return count > 0 ? Double(index - 1) / Double(count) : 0 }
+        return min(max(Double(sent) / Double(total), 0), 1)
+    }
+
+    /// A send is under way and can be cancelled.
+    var isActive: Bool {
+        switch self {
+        case .findingPhone, .preparing, .waitingTurn, .waitingForAcceptance, .uploading: return true
+        case .idle, .pinRequired, .completed, .queued, .failed: return false
+        }
+    }
 }
 
 // MARK: - LocalSend v2 Protocol DTOs

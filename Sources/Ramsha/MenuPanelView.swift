@@ -179,7 +179,7 @@ struct MenuPanelView: View {
 
     private var cardTitle: String {
         guard hasPhone else { return "No phone yet" }
-        if case .uploading(let device, _, _, _, _) = store.transferState { return device }
+        if case .uploading(let device, _, _, _, _, _) = store.transferState { return device }
         return store.sendTarget == .all ? "All \(store.targetDevices.count) devices" : targetName
     }
 
@@ -194,9 +194,9 @@ struct MenuPanelView: View {
 
     /// The send in progress, across all its files.
     private var uploadProgress: Upload? {
-        guard case .uploading(_, let index, let total, let file, let progress) = store.transferState else { return nil }
-        let fraction = total > 0 ? (Double(index - 1) + progress) / Double(total) : progress
-        return Upload(index: index, total: total, file: file, fraction: min(max(fraction, 0), 1))
+        guard case .uploading(_, let index, let total, let file, _, _) = store.transferState,
+              let fraction = store.transferState.uploadFraction else { return nil }
+        return Upload(index: index, total: total, file: file, fraction: fraction)
     }
 
     // MARK: Devices
