@@ -179,11 +179,11 @@ struct MenuPanelView: View {
 
     private var cardTitle: String {
         guard hasPhone else { return "No phone yet" }
-        if case .uploading(let device, _, _, _, _) = store.transferState { return device }
+        if case .uploading(let device, _, _, _, _, _) = store.transferState { return device }
         return store.sendTarget == .all ? "All \(store.targetDevices.count) devices" : targetName
     }
 
-    private var readyCount: Int { store.targetDevices.filter { isOnline($0.fingerprint) }.count }
+    private var readyCount: Int { store.targetDevices.filter(isOnline).count }
 
     private var statusLine: String {
         if store.sendTarget == .all { return "\(readyCount) of \(store.targetDevices.count) ready on Wi-Fi" }
@@ -194,9 +194,9 @@ struct MenuPanelView: View {
 
     /// The send in progress, across all its files.
     private var uploadProgress: Upload? {
-        guard case .uploading(_, let index, let total, let file, let progress) = store.transferState else { return nil }
-        let fraction = total > 0 ? (Double(index - 1) + progress) / Double(total) : progress
-        return Upload(index: index, total: total, file: file, fraction: min(max(fraction, 0), 1))
+        guard case .uploading(_, let index, let total, let file, _, _) = store.transferState,
+              let fraction = store.transferState.uploadFraction else { return nil }
+        return Upload(index: index, total: total, file: file, fraction: fraction)
     }
 
     // MARK: Devices
@@ -207,7 +207,7 @@ struct MenuPanelView: View {
             ForEach(store.savedDevices, id: \.fingerprint) { saved in
                 let isMine = saved.fingerprint == store.savedPhone?.fingerprint
                 let selected = store.sendTarget != .all && store.targetDevices.first?.fingerprint == saved.fingerprint
-                let online = isOnline(saved.fingerprint)
+                let online = isOnline(saved)
                 DeviceRow(selected: selected, title: saved.displayName, isMine: isMine,
                           status: online ? .ready : .away, detail: online ? "Ready on Wi-Fi" : "Away") {
                     SendTarget.set(isMine ? .myPhone : .device(saved.fingerprint))
@@ -221,7 +221,7 @@ struct MenuPanelView: View {
                 .accessibilityLabel("\(saved.displayName)\(isMine ? ", my phone" : ""), \(online ? "online" : "away")\(selected ? ", selected" : "")")
             }
             let total = store.savedDevices.count
-            let ready = store.savedDevices.filter { isOnline($0.fingerprint) }.count
+            let ready = store.savedDevices.filter(isOnline).count
             DeviceRow(selected: store.sendTarget == .all, title: "All \(total) devices at once", isMine: false,
                       status: ready > 0 ? .ready : .away, detail: "\(ready) of \(total) ready on Wi-Fi") {
                 SendTarget.set(.all)
@@ -238,9 +238,7 @@ struct MenuPanelView: View {
         .help("Find another device on this Wi-Fi and save it")
     }
 
-    private func isOnline(_ fingerprint: String) -> Bool {
-        discovery.devices.contains { $0.protocolScheme == "https" && $0.fingerprint.uppercased() == fingerprint }
-    }
+    private func isOnline(_ saved: SavedPhone) -> Bool { discovery.onlineDevice(for: saved) != nil }
 
     // MARK: Boxes
 

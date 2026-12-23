@@ -14,9 +14,7 @@ struct PhoneDropArea: View {
 
     private var targets: [SavedPhone] { store.targetDevices }
     private var isAll: Bool { store.sendTarget == .all }
-    private func onlineDevice(_ saved: SavedPhone) -> LocalSendDevice? {
-        discovery.devices.first { $0.protocolScheme == "https" && $0.fingerprint.uppercased() == saved.fingerprint }
-    }
+    private func onlineDevice(_ saved: SavedPhone) -> LocalSendDevice? { discovery.onlineDevice(for: saved) }
     private var readyCount: Int { targets.filter { onlineDevice($0) != nil }.count }
     private var name: String {
         if isAll { return "All \(targets.count) devices" }

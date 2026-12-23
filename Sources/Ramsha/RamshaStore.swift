@@ -90,22 +90,27 @@ final class RamshaStore: ObservableObject {
     func findSavedPhone() {
         guard let savedPhone = target ?? savedPhone else { return }
         findTask?.cancel()
-        sendTask?.cancel()
+        stopCurrentSend()
         transferState = .findingPhone
         discovery.refresh()
         findTask = Task {
-            for _ in 0..<32 {
+            let deadline = Date().addingTimeInterval(8)
+            while Date() < deadline {
                 guard !Task.isCancelled else { return }
-                if let target = discovery.devices.first(where: {
-                    $0.protocolScheme == "https" && $0.fingerprint.uppercased() == savedPhone.fingerprint
-                }) {
-                    if target.alias != savedPhone.alias {
-                        var renamed = savedPhone
-                        renamed.alias = target.alias
-                        if self.target == nil { renamed.save() } else { renamed.add() }
+                if let listed = discovery.onlineDevice(for: savedPhone) {
+                    // LocalSend may have closed since the phone was last heard from.
+                    let confirmed = await discovery.confirm(listed)
+                    guard !Task.isCancelled else { return }
+                    if let phone = confirmed {
+                        if phone.alias != savedPhone.alias {
+                            var renamed = savedPhone
+                            renamed.alias = phone.alias
+                            if self.target == nil { renamed.save() } else { renamed.add() }
+                        }
+                        send(to: phone, keyPin: savedPhone.keyPin)
+                        return
                     }
-                    send(to: target, keyPin: savedPhone.keyPin)
-                    return
+                    discovery.refresh() // it may have a new address
                 }
                 do {
                     try await Task.sleep(nanoseconds: 250_000_000)
@@ -125,14 +130,17 @@ final class RamshaStore: ObservableObject {
     func selectDevice(_ device: LocalSendDevice) {
         guard isPhoneShortcut else { send(to: device); return }
         transferState = .findingPhone
-        Task {
+        findTask?.cancel()
+        findTask = Task {
             do {
                 let phone = try await SavedPhone.enroll(device)
+                guard !Task.isCancelled else { return }
                 phone.save()
                 savedPhone = phone
                 justEnrolled = true
                 send(to: device, keyPin: phone.keyPin)
             } catch {
+                guard !Task.isCancelled else { return }
                 transferState = .failed(message: error.localizedDescription)
             }
         }
@@ -172,7 +180,10 @@ final class RamshaStore: ObservableObject {
     @Published var isProbingManualIP: Bool = false
     @Published var pinInput: String = ""
 
-    private let client = LocalSendClient()
+    /// The current send's own client.
+    private var client = LocalSendClient()
+    /// Changes whenever a send starts, is replaced or is cancelled.
+    private var currentAttempt = UUID()
     private var findTask: Task<Void, Never>?
     private var sendTask: Task<Void, Never>?
     private var currentSessionId: String?
@@ -219,31 +230,31 @@ final class RamshaStore: ObservableObject {
         guard !files.isEmpty else { return }
         findTask?.cancel()
         findTask = nil
-        sendTask?.cancel()
-        client.resetCancellation()
+        stopCurrentSend()
+        let attempt = currentAttempt
+        let client = LocalSendClient()
         client.receiverKeyPin = keyPin
+        self.client = client
         currentKeyPin = keyPin
         discovery.rememberDevice(device)
         currentTargetDevice = device
-        currentSessionId = nil
         let originalFiles = files
         sendTask = Task {
             var filesToSend = originalFiles
             defer { MediaShrinker.discard(filesToSend) } // delete the smaller copies once done
-            let zip = FolderZipper.isEnabled && FolderZipper.needsWork(filesToSend)
-            if zip {
-                transferState = .preparing
-                filesToSend = await FolderZipper.process(filesToSend)
-                guard !Task.isCancelled, case .preparing = transferState else { return } // cancelled meanwhile
-            }
-            if MediaShrinker.isEnabled && MediaShrinker.needsWork(filesToSend) {
-                transferState = .preparing
-                filesToSend = await MediaShrinker.process(filesToSend)
-                guard !Task.isCancelled, case .preparing = transferState else { return } // cancelled meanwhile
-            }
-            guard !Task.isCancelled else { return }
-            transferState = .waitingForAcceptance(deviceName: device.alias)
+            filesToSend = await prepareFiles(originalFiles, attempt: attempt)
+            guard attempt == currentAttempt else { return } // cancelled meanwhile
+            SendTurns.join(attempt, for: device)
+            defer { SendTurns.leave(attempt, for: device) }
             do {
+                if !SendTurns.isFirst(attempt, for: device) {
+                    transferState = .waitingTurn(deviceName: device.alias)
+                    while !SendTurns.isFirst(attempt, for: device) {
+                        try await Task.sleep(nanoseconds: 250_000_000)
+                    }
+                }
+                try checkCurrent(attempt)
+                transferState = .waitingForAcceptance(deviceName: device.alias)
                 let prep = try await client.prepareUpload(
                     to: device,
                     files: filesToSend,
@@ -253,8 +264,7 @@ final class RamshaStore: ObservableObject {
                     senderProtocol: discovery.registerServer.scheme,
                     pin: pin
                 )
-
-                guard !Task.isCancelled else { throw LocalSendError.cancelled }
+                try checkCurrent(attempt)
 
                 guard let prep else {
                     RecentSends.shared.record(originalFiles, to: device)
@@ -264,56 +274,98 @@ final class RamshaStore: ObservableObject {
 
                 currentSessionId = prep.sessionId
 
-                let acceptedFiles = filesToSend.filter { prep.files[$0.id] != nil }
-                for (idx, file) in acceptedFiles.enumerated() {
-                    guard !Task.isCancelled else { throw LocalSendError.cancelled }
-                    guard let token = prep.files[file.id] else { continue }
-                    transferState = .uploading(
-                        deviceName: device.alias,
-                        currentFileIndex: idx + 1,
-                        totalFiles: acceptedFiles.count,
-                        fileName: file.fileName,
-                        progress: 0
-                    )
-
-                    try await client.uploadFile(
-                        file,
-                        to: device,
-                        sessionId: prep.sessionId,
-                        token: token
-                    ) { progress in
-                        Task { @MainActor in
-                            if case .uploading = self.transferState {
-                                self.transferState = .uploading(
-                                    deviceName: device.alias,
-                                    currentFileIndex: idx + 1,
-                                    totalFiles: acceptedFiles.count,
-                                    fileName: file.fileName,
-                                    progress: progress
-                                )
-                            }
-                        }
-                    }
-                }
-
-                guard !Task.isCancelled else { throw LocalSendError.cancelled }
+                let sentCount = try await upload(filesToSend, accepted: prep, to: device, with: client, attempt: attempt)
+                try checkCurrent(attempt)
+                currentSessionId = nil
                 RecentSends.shared.record(originalFiles, to: device)
-                transferState = .completed(deviceName: device.alias, fileCount: acceptedFiles.count)
-            } catch LocalSendError.pinRequired {
-                pinInput = ""
-                transferState = .pinRequired(device: device)
-            } catch LocalSendError.cancelled {
-                transferState = .idle
-            } catch is CancellationError {
-                transferState = .idle
+                transferState = .completed(deviceName: device.alias, fileCount: sentCount)
             } catch {
-                guard !Task.isCancelled else {
+                // Whoever cancelled or replaced this send has already set the new state.
+                guard attempt == currentAttempt else { return }
+                switch error {
+                case LocalSendError.pinRequired:
+                    pinInput = ""
+                    transferState = .pinRequired(device: device)
+                case LocalSendError.cancelled, is CancellationError:
                     transferState = .idle
-                    return
+                case LocalSendError.unreachable where keyPin != nil && currentSessionId == nil:
+                    // The saved phone left before it got anything, so the send can wait for it.
+                    discovery.drop(device)
+                    if let onPhoneOffline, onPhoneOffline(originalFiles) {
+                        transferState = .queued(deviceName: device.alias)
+                    } else {
+                        transferState = .failed(message: error.localizedDescription)
+                    }
+                default:
+                    transferState = .failed(message: error.localizedDescription)
                 }
-                transferState = .failed(message: error.localizedDescription)
             }
         }
+    }
+
+    /// Zips folders and shrinks big photos and videos, when those settings are on.
+    private func prepareFiles(_ files: [TransferFile], attempt: UUID) async -> [TransferFile] {
+        var files = files
+        if FolderZipper.isEnabled && FolderZipper.needsWork(files) {
+            transferState = .preparing
+            files = await FolderZipper.process(files)
+            guard attempt == currentAttempt else { return files }
+        }
+        if MediaShrinker.isEnabled && MediaShrinker.needsWork(files) {
+            transferState = .preparing
+            files = await MediaShrinker.process(files)
+        }
+        return files
+    }
+
+    /// Uploads the files the phone accepted (it can take only some of them) and returns how many.
+    private func upload(_ files: [TransferFile], accepted: PrepareUploadResponse, to device: LocalSendDevice,
+                        with client: LocalSendClient, attempt: UUID) async throws -> Int {
+        let acceptedFiles = files.filter { accepted.files[$0.id] != nil }
+        let totalBytes = acceptedFiles.reduce(Int64(0)) { $0 + $1.size }
+        var bytesBefore: Int64 = 0
+        for (idx, file) in acceptedFiles.enumerated() {
+            try checkCurrent(attempt)
+            guard let token = accepted.files[file.id] else { continue }
+            let alreadySent = bytesBefore
+            let uploading = { (sentBytes: Int64) in
+                TransferState.uploading(
+                    deviceName: device.alias,
+                    currentFileIndex: idx + 1,
+                    totalFiles: acceptedFiles.count,
+                    fileName: file.fileName,
+                    sentBytes: sentBytes,
+                    totalBytes: totalBytes
+                )
+            }
+            transferState = uploading(alreadySent)
+
+            try await client.uploadFile(file, to: device, sessionId: accepted.sessionId, token: token) { progress in
+                let sentBytes = alreadySent + Int64(Double(file.size) * progress)
+                Task { @MainActor in
+                    // Updates can arrive late: after this file, or after this send was replaced.
+                    guard attempt == self.currentAttempt,
+                          case .uploading(_, idx + 1, _, _, let shown, _) = self.transferState,
+                          sentBytes > shown else { return }
+                    self.transferState = uploading(sentBytes)
+                }
+            }
+            bytesBefore += file.size
+        }
+        return acceptedFiles.count
+    }
+
+    private func checkCurrent(_ attempt: UUID) throws {
+        guard attempt == currentAttempt else { throw LocalSendError.cancelled }
+    }
+
+    /// Ends the send that is running, if any. From here on it can't change the state any more.
+    private func stopCurrentSend() {
+        currentAttempt = UUID()
+        sendTask?.cancel()
+        sendTask = nil
+        client.cancelActiveTransfer(device: currentTargetDevice, sessionId: currentSessionId)
+        currentSessionId = nil
     }
 
     func submitPIN(for device: LocalSendDevice) {
@@ -339,7 +391,10 @@ final class RamshaStore: ObservableObject {
 
     /// Repeats the last attempt: same device if we reached one, otherwise look for My Phone again.
     func retry() {
-        if let device = currentTargetDevice {
+        if let device = currentTargetDevice, let saved = target ?? savedPhone,
+           saved.fingerprint == device.fingerprint.uppercased() {
+            findSavedPhone() // it may be away, or have a new address
+        } else if let device = currentTargetDevice {
             send(to: device, keyPin: currentKeyPin)
         } else if savedPhone != nil {
             findSavedPhone()
@@ -356,10 +411,7 @@ final class RamshaStore: ObservableObject {
     func cancelTransfer() {
         findTask?.cancel()
         findTask = nil
-        sendTask?.cancel()
-        sendTask = nil
-        client.cancelActiveTransfer(device: currentTargetDevice, sessionId: currentSessionId)
-        currentSessionId = nil
+        stopCurrentSend()
         currentTargetDevice = nil
         transferState = .idle
     }
@@ -370,3 +422,22 @@ final class RamshaStore: ObservableObject {
     }
 }
 
+/// Lines up sends to the same device: LocalSend takes one at a time and refuses the others as "busy".
+/// Several can start together, for example when a phone with waiting sends comes back.
+@MainActor
+private enum SendTurns {
+    private static var lines: [String: [UUID]] = [:]
+
+    static func join(_ attempt: UUID, for device: LocalSendDevice) {
+        lines[device.fingerprint, default: []].append(attempt)
+    }
+
+    static func isFirst(_ attempt: UUID, for device: LocalSendDevice) -> Bool {
+        lines[device.fingerprint]?.first == attempt
+    }
+
+    static func leave(_ attempt: UUID, for device: LocalSendDevice) {
+        lines[device.fingerprint]?.removeAll { $0 == attempt }
+        if lines[device.fingerprint]?.isEmpty == true { lines[device.fingerprint] = nil }
+    }
+}

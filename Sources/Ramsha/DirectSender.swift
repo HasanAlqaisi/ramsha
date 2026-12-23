@@ -13,6 +13,8 @@ final class DirectSender: NSObject, NSWindowDelegate {
     var onFinish: ((TransferState) -> Void)?
     private var window: NSWindow?
     private var hud: NSPanel?
+    /// Bubbles on screen, so a new one goes below them instead of on top.
+    private static var openHUDs: [NSPanel] = []
     private let dismissTimer = HoverPausableTimer()
     private var lastHUDLayoutKey: Int = -1
     private var finished = false
@@ -60,6 +62,7 @@ final class DirectSender: NSObject, NSWindowDelegate {
         case .completed: return 6
         case .queued: return 7
         case .failed: return 8
+        case .waitingTurn: return 9
         }
     }
 
@@ -96,8 +99,7 @@ final class DirectSender: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        if case .uploading = store.transferState { store.cancelTransfer() }
-        if case .waitingForAcceptance = store.transferState { store.cancelTransfer() }
+        if store.transferState.isActive { store.cancelTransfer() }
         DispatchQueue.main.async { self.finish() }
     }
 
@@ -121,6 +123,7 @@ final class DirectSender: NSObject, NSWindowDelegate {
         hud = panel
         lastHUDLayoutKey = Self.hudLayoutKey(for: store.transferState)
         layoutHUD(anchorTopRight: true)
+        Self.openHUDs.append(panel)
         panel.orderFrontRegardless()
     }
 
@@ -130,9 +133,13 @@ final class DirectSender: NSObject, NSWindowDelegate {
         let size = host.fittingSize
         guard size.width > 0, size.height > 0 else { return }
         if anchorTopRight, let screen = NSScreen.main?.visibleFrame {
-            panel.setFrame(NSRect(x: screen.maxX - size.width - 16,
-                                  y: screen.maxY - size.height - 16,
-                                  width: size.width, height: size.height), display: true)
+            var frame = NSRect(x: screen.maxX - size.width - 16,
+                               y: screen.maxY - size.height - 16,
+                               width: size.width, height: size.height)
+            for other in Self.openHUDs.map(\.frame).sorted(by: { $0.maxY > $1.maxY }) where other.intersects(frame) {
+                frame.origin.y = other.minY - 8 - size.height
+            }
+            panel.setFrame(frame, display: true)
         } else if abs(panel.frame.width - size.width) > 0.5 || abs(panel.frame.height - size.height) > 0.5 {
             let frame = panel.frame
             panel.setFrame(NSRect(x: frame.maxX - size.width,
@@ -145,6 +152,7 @@ final class DirectSender: NSObject, NSWindowDelegate {
         dismissTimer.reset()
         lastHUDLayoutKey = -1
         hud?.orderOut(nil)
+        Self.openHUDs.removeAll { $0 === hud }
         hud = nil
     }
 

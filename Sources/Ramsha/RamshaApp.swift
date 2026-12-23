@@ -21,7 +21,7 @@ struct RamshaApp: App {
 enum GlyphState { case idle, sending, offline }
 
 /// The ر with its echo, one colour, so macOS tints it for light and dark menu bars.
-/// While sending, the echo pulses (35% ↔ 100%, about 1.2 s; held at 35% with Reduce Motion).
+/// While sending, the echo turns coral and pulses (35% ↔ 100%, about 1.2 s; held at 35% with Reduce Motion).
 /// When My Phone is away, the whole glyph dims to 45%.
 struct MenuBarGlyph: View {
     @ObservedObject var app: AppDelegate
@@ -29,7 +29,7 @@ struct MenuBarGlyph: View {
 
     private var image: NSImage {
         switch app.glyphState {
-        case .sending: return (!reduceMotion && app.sendingPulseBright) ? Self.idle : Self.sending
+        case .sending: return (!reduceMotion && app.sendingPulseBright) ? Self.sendingBright : Self.sendingDim
         case .offline: return Self.offline
         case .idle: return Self.idle
         }
@@ -49,8 +49,33 @@ struct MenuBarGlyph: View {
         image.isTemplate = true
         return image
     }
+    /// The ر in the menu bar's own colour and its echo in the brand coral. Two colours can't be a template,
+    /// so this picks black or white itself: macOS draws it again whenever the menu bar turns light or dark.
+    private static func sending(echoOpacity: CGFloat) -> NSImage {
+        let letter = load("RamshaGlyph-letterTemplate"), echo = load("RamshaGlyph-echoTemplate")
+        let image = NSImage(size: letter.size, flipped: false) { rect in
+            let dark = NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua, .vibrantLight, .vibrantDark])
+                .map { $0 == .darkAqua || $0 == .vibrantDark } ?? false
+            tinted(letter, dark ? .white : .black).draw(in: rect)
+            tinted(echo, NSColor(Color(hex: dark ? 0xFF8760 : 0xE9643F))).draw(in: rect, from: .zero, operation: .sourceOver, fraction: echoOpacity)
+            return true
+        }
+        image.cacheMode = .never
+        return image
+    }
+
+    private static func tinted(_ glyph: NSImage, _ color: NSColor) -> NSImage {
+        NSImage(size: glyph.size, flipped: false) { rect in
+            glyph.draw(in: rect)
+            color.set()
+            rect.fill(using: .sourceAtop)
+            return true
+        }
+    }
+
     static let idle = load("RamshaGlyph-idleTemplate")
-    static let sending = load("RamshaGlyph-sendingTemplate")
+    private static let sendingDim = sending(echoOpacity: 0.35)
+    private static let sendingBright = sending(echoOpacity: 1)
     static let offline = load("RamshaGlyph-offlineTemplate")
 }
 
@@ -97,6 +122,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
         MediaShrinker.removeLeftovers()
         NSApp.setActivationPolicy(.accessory)
         store.onDone = { [weak self] in self?.mainWindow?.performClose(nil) }
+        // Never lose a send: from the window too, it waits when the phone is away.
+        store.onPhoneOffline = { [weak self] files in
+            guard let self else { return false }
+            self.queueForLater(files, for: self.store.target?.fingerprint)
+            return true
+        }
         store.onSendToAll = { [weak self] files in self?.sendDirect(files) }
         store.onOpenSettings = { [weak self] in self?.showSettings() }
         store.onOpenTour = { [weak self] in self?.showTour() }
@@ -180,7 +211,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
     func application(_ application: NSApplication, open urls: [URL]) {
         handledLaunchRequest = true
         let files = urls.filter(\.isFileURL)
-        if !files.isEmpty { store.setURLs(files) }
+        if !files.isEmpty {
+            if store.transferState.isActive {
+                // The window is busy sending, so these get their own bubble.
+                sendDirect(TransferFile.expand(urls: files))
+                return
+            }
+            store.setURLs(files)
+        }
         store.discovery.refresh()
         showMainWindow(resetState: false)
     }
@@ -331,7 +369,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
         let sender = DirectSender(discovery: store.discovery)
         sender.store.target = target
         sender.store.onPhoneOffline = { [weak self] files in
-            self?.queue.add(files, for: target?.fingerprint)
+            self?.queueForLater(files, for: target?.fingerprint)
             return self != nil
         }
         sender.onFinish = { [weak self, weak sender] state in
@@ -343,11 +381,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
     }
 
     private func updateGlyph() {
-        let sending: Bool
-        switch store.transferState {
-        case .findingPhone, .preparing, .waitingForAcceptance, .uploading: sending = true
-        default: sending = !senders.isEmpty
-        }
+        let sending = store.transferState.isActive || !senders.isEmpty
         let away = discoverySettled && store.savedPhone.map { !onlineSaved.contains($0.fingerprint) } == true
         let state: GlyphState = sending ? .sending : away ? .offline : .idle
         if glyphState != state {
@@ -380,6 +414,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
         sendDirect(files, to: store.savedDevices.first { $0.fingerprint == entry.deviceFingerprint })
     }
 
+    private func queueForLater(_ files: [TransferFile], for fingerprint: String?) {
+        queue.add(files, for: fingerprint)
+        // The device may have come back in this very moment; its return wouldn't be noticed again.
+        DispatchQueue.main.async { [weak self] in self?.flushQueue() }
+    }
+
     /// Sends waiting items one at a time, each to its device once that device is online.
     func flushQueue() {
         let defaultFingerprint = store.savedPhone?.fingerprint
@@ -400,8 +440,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
             guard let self else { return }
             self.senders.removeAll { $0 === sender }
             self.isFlushingQueue = false
-            if case .queued = state { return }
-            self.queue.remove(item.id)
+            // If it's queued, the item stays. Look again anyway: its device may be back by now.
+            if case .queued = state {} else { self.queue.remove(item.id) }
             self.flushQueue()
         }
         senders.append(sender)
@@ -427,7 +467,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
     func showMainWindow(resetState: Bool = true) {
         if resetState {
             switch store.transferState {
-            case .completed, .failed: store.clearFiles()
+            case .completed, .failed, .queued: store.clearFiles()
             default: break
             }
         }
@@ -471,8 +511,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
         guard let window = notification.object as? NSWindow else { return }
         if window === mainWindow {
             switch store.transferState {
-            case .uploading, .waitingForAcceptance: store.cancelTransfer()
-            case .completed, .failed: store.clearFiles()
+            case .completed, .failed, .queued: store.clearFiles()
+            case let state where state.isActive: store.cancelTransfer()
             default: break
             }
         }
